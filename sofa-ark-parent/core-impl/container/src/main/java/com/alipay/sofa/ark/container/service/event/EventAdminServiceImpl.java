@@ -29,9 +29,12 @@ import com.google.inject.Singleton;
 
 import java.lang.reflect.ParameterizedType;
 import java.lang.reflect.Type;
+import java.lang.reflect.TypeVariable;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
 import java.util.concurrent.CopyOnWriteArraySet;
@@ -116,41 +119,59 @@ public class EventAdminServiceImpl implements EventAdminService, EventHandler {
     }
 
     private boolean isSupportEventType(EventHandler eventHandler, ArkEvent event) {
-        boolean isSupport = false;
         try {
-            Class<? extends EventHandler> aClass = eventHandler.getClass();
-            // get current class's interface type
-            Type[] types = aClass.getGenericInterfaces();
-            if (types != null) {
-                // traverse types
-                for (Type type : types) {
-                    if (!checkEventHandlerType(type)) {
-                        continue;
-                    }
-                    if (type instanceof ParameterizedType) {
-                        // a generic type is specified, the current type and its subclasses will be processed
-                        Type[] actualTypeArguments = ((ParameterizedType) type)
-                            .getActualTypeArguments();
-                        if (actualTypeArguments.length == 1) {
-                            if (Class.forName(actualTypeArguments[0].getTypeName())
-                                .isAssignableFrom(event.getClass())) {
-                                isSupport = true;
-                                break;
-                            }
-                        }
-                    } else {
-                        // no generic type is specified, ArkEvent and its subclasses will handle
-                        if (ArkEvent.class.isAssignableFrom(event.getClass())) {
-                            isSupport = true;
-                            break;
-                        }
+            return supportsEventType(eventHandler.getClass(), event, new HashMap<>());
+        } catch (Throwable t) {
+            // ignore invalid generic declarations and preserve the previous best-effort behavior
+            return false;
+        }
+    }
+
+    private boolean supportsEventType(Class<?> handlerClass, ArkEvent event,
+                                      Map<TypeVariable<?>, Type> typeVariables) {
+        if (handlerClass == null) {
+            return false;
+        }
+
+        for (Type type : handlerClass.getGenericInterfaces()) {
+            if (!checkEventHandlerType(type)) {
+                continue;
+            }
+            if (type instanceof ParameterizedType) {
+                Type[] actualTypeArguments = ((ParameterizedType) type).getActualTypeArguments();
+                if (actualTypeArguments.length == 1) {
+                    Type eventType = resolveTypeVariable(actualTypeArguments[0], typeVariables);
+                    if (eventType instanceof Class
+                        && ((Class<?>) eventType).isAssignableFrom(event.getClass())) {
+                        return true;
                     }
                 }
+            } else if (ArkEvent.class.isAssignableFrom(event.getClass())) {
+                return true;
             }
-        } catch (Throwable t) {
-            // ignore
         }
-        return isSupport;
+
+        Class<?> superclass = handlerClass.getSuperclass();
+        Type genericSuperclass = handlerClass.getGenericSuperclass();
+        Map<TypeVariable<?>, Type> superclassTypeVariables = new HashMap<>();
+        if (superclass != null && genericSuperclass instanceof ParameterizedType) {
+            Type[] actualTypeArguments = ((ParameterizedType) genericSuperclass)
+                .getActualTypeArguments();
+            TypeVariable<?>[] superclassParameters = superclass.getTypeParameters();
+            for (int i = 0; i < superclassParameters.length; i++) {
+                superclassTypeVariables.put(superclassParameters[i],
+                    resolveTypeVariable(actualTypeArguments[i], typeVariables));
+            }
+        }
+        return supportsEventType(superclass, event, superclassTypeVariables);
+    }
+
+    private Type resolveTypeVariable(Type type, Map<TypeVariable<?>, Type> typeVariables) {
+        if (type instanceof TypeVariable) {
+            Type resolvedType = typeVariables.get(type);
+            return resolvedType == null ? type : resolvedType;
+        }
+        return type;
     }
 
     private boolean checkEventHandlerType(Type type) {

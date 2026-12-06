@@ -48,6 +48,7 @@ public class GlobalEventHandlerTest extends BaseTest {
     ArkEventHandler         arkEventHandler         = new ArkEventHandler();
     ArkEventHandler1        arkEventHandler1        = new ArkEventHandler1();
     AbstractArkEventHandler abstractArkEventHandler = new AbstractArkEventHandler();
+    BizStartupEventHandler  bizStartupEventHandler  = new BizStartupEventHandler();
 
     static List<String>     result                  = new ArrayList<>();
 
@@ -59,6 +60,7 @@ public class GlobalEventHandlerTest extends BaseTest {
         eventAdminService.register(arkEventHandler);
         eventAdminService.register(arkEventHandler1);
         eventAdminService.register(abstractArkEventHandler);
+        eventAdminService.register(bizStartupEventHandler);
     }
 
     @After
@@ -67,6 +69,7 @@ public class GlobalEventHandlerTest extends BaseTest {
         eventAdminService.unRegister(arkEventHandler);
         eventAdminService.unRegister(arkEventHandler1);
         eventAdminService.unRegister(abstractArkEventHandler);
+        eventAdminService.unRegister(bizStartupEventHandler);
         arkEventHandler = null;
         arkEventHandler1 = null;
         super.after();
@@ -78,10 +81,11 @@ public class GlobalEventHandlerTest extends BaseTest {
             .setBizState(BizState.RESOLVED);
         Plugin plugin = new PluginModel().setPluginName("test-plugin").setVersion("1.0.0");
         eventAdminService.sendEvent(new AfterBizStartupEvent(biz));
-        Assert.assertTrue(result.size() == 3);
+        Assert.assertTrue(result.size() == 4);
         Assert.assertTrue(result.contains("AbstractArkEvent->AfterBizStartupEvent"));
+        Assert.assertTrue(result.contains("GenericAbstractEventHandler->AfterBizStartupEvent"));
         eventAdminService.sendEvent(new BeforePluginStartupEvent(plugin));
-        Assert.assertTrue(result.size() == 5);
+        Assert.assertTrue(result.size() == 6);
 
         // test for ArkEvent.class.isAssignableFrom(event.getClass()
         eventAdminService.sendEvent(new ArkEvent() {
@@ -90,7 +94,7 @@ public class GlobalEventHandlerTest extends BaseTest {
                 return "ark-event";
             }
         });
-        Assert.assertTrue(result.size() == 7);
+        Assert.assertTrue(result.size() == 8);
     }
 
     static class ArkEventHandler implements EventHandler {
@@ -131,6 +135,21 @@ public class GlobalEventHandlerTest extends BaseTest {
         @Override
         public int getPriority() {
             return 0;
+        }
+    }
+
+    abstract static class GenericAbstractEventHandler<E extends ArkEvent> implements
+                                                                              EventHandler<E> {
+        @Override
+        public int getPriority() {
+            return 0;
+        }
+    }
+
+    static class BizStartupEventHandler extends GenericAbstractEventHandler<AfterBizStartupEvent> {
+        @Override
+        public void handleEvent(AfterBizStartupEvent event) {
+            result.add("GenericAbstractEventHandler->AfterBizStartupEvent");
         }
     }
 
